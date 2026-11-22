@@ -407,3 +407,59 @@ svg { display: block; }
 @media (prefers-reduced-motion: reduce) {
   * { transition-duration: .01ms !important; animation-duration: .01ms !important; }
 }
+
+/* ---------- 扫到所有显示器 (2026-11-22): .app[data-view] = full(南微/216) / std(普通显示器) / panel(笔记本内屏) / none(控制不了) ---------- */
+.std-only, #why, #panel-note { display: none; }
+.app[data-view="std"] .tiles.std-only { display: grid; }
+.app[data-view="std"] #std-sliders { display: block; }
+.app[data-view="std"] #std-tiles:empty { display: none; }
+
+/* 笔记本内屏: 只剩亮度, 设备图画成笔记本 */
+.app[data-view="panel"] #s-brightness { margin-bottom: 0; }
+.app[data-view="panel"] #panel-note { display: block; }
+.panel-note { margin: 10px 4px 0; font-size: 11.5px; line-height: 1.5; color: var(--label-3); text-align: center; }
+.app[data-view="panel"] .d-arm { display: none; }
+.app[data-view="panel"] .d-base { width: 116%; height: 7px; margin-top: 1px; border-radius: 1px 1px 6px 6px; }
+.app[data-view="panel"] .d-base::before { content: ""; position: absolute; left: 42%; right: 42%; top: 0; height: 2px; border-radius: 0 0 3px 3px; background: rgba(0, 0, 0, .25); }
+
+/* 控制不了: 右栏只放原因卡 */
+.app[data-view="none"] .right > :not(#why) { display: none !important; }
+.app[data-view="none"] #why { display: block; }
+.app[data-view="none"] .pic { filter: grayscale(1) brightness(.55) !important; }
+.why { padding: 14px 16px 12px; }
+.why-hd { display: flex; align-items: center; }
+.why-hd b { display: block; font-size: 14px; font-weight: 600; }
+.why-hd small { display: block; margin-top: 2px; font-size: 11.5px; color: var(--label-2); }
+.t-ico.gray { background: linear-gradient(180deg, #a1a1a6, #8e8e93); color: #fff; }
+.why ol { margin: 10px 0 0; padding: 0; list-style: none; counter-reset: w; }
+.why li { position: relative; counter-increment: w; padding: 7px 0 7px 40px; border-top: .5px solid var(--sep); }
+.why li::before { content: counter(w); position: absolute; left: 9px; top: 9px; width: 18px; height: 18px; border-radius: 50%; font-size: 10.5px; font-weight: 600; line-height: 18px; text-align: center; color: var(--label-2); box-shadow: inset 0 0 0 1px var(--sep); }
+.why li b { display: block; font-size: 12.5px; font-weight: 500; }
+.why li span { display: block; margin-top: 1px; font-size: 11.5px; color: var(--label-2); }
+.why-ft { display: flex; align-items: center; margin-top: 8px; padding-top: 10px; border-top: .5px solid var(--sep); }
+.why-mut { flex: 1; font-size: 11px; color: var(--label-3); }
+
+/* 菜单: 分组 + 每台一句"能控什么" (类名别用 .cap, 那是标题栏按钮) */
+.m-it > span { flex: 1; min-width: 0; }
+.m-it b { white-space: nowrap; }
+.m-it .mcap { font-size: 11px; font-weight: 400; font-style: normal; white-space: nowrap; color: var(--green); }
+.m-it.dead b, .m-it.dead small { color: var(--label-3); }
+.m-it.dead .mcap { color: var(--orange); }
+.m-it:hover .mcap { color: #fff; }
+.m-it.dead:hover b, .m-it.dead:hover small { color: rgba(255, 255, 255, .85); }
+
+/* 普通显示器的选项卡 (输入源 / 色温预设 ...) 与「更多设置」 */
+.opts { display: grid; grid-template-columns: repeat(3, 1fr); grid-gap: 6px; }
+.opt { height: 38px; padding: 0 10px; border-radius: 10px; background: var(--mod); box-shadow: inset 0 0 0 .5px var(--mod-line); font-size: 13px; font-weight: 500; color: var(--label); text-align: center; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; transition: background .15s, transform .2s var(--spring); }
+.opt:hover { background: var(--mod-hi); }
+.opt:active { transform: scale(.96); }
+.opt.on { background: var(--blue); color: #fff; box-shadow: none; }
+.expand .ex-body.scroll { max-height: 300px; overflow-y: auto; margin-right: -8px; padding-right: 8px; }
+.mrow { display: flex; align-items: center; min-height: 40px; border-top: .5px solid var(--sep); }
+.mrow:first-child { border-top: 0; }
+.mrow > b { width: 92px; flex: none; font-size: 12.5px; font-weight: 500; }
+.mrow > .mv { width: 36px; flex: none; text-align: right; font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--label-2); }
+.mrow input[type="range"] { flex: 1; min-width: 0; margin: 0 10px; accent-color: var(--blue); }
+.mrow .mopts { flex: 1; display: flex; flex-wrap: wrap; padding: 6px 0; }
+.mrow .mopts .opt { height: 28px; margin: 2px 6px 2px 0; padding: 0 10px; font-size: 12px; border-radius: 8px; }
+.mrow .txtbtn { margin-left: auto; }

@@ -139,6 +139,9 @@
         </button>
       </div>
 
+      <!-- 普通显示器: 按能力表出的方块 (输入源 / 色温预设 / 更多设置 / 恢复出厂), app.js renderStdControls 填 -->
+      <div class="tiles std-only" id="std-tiles"></div>
+
       <div class="slider" id="s-brightness" data-id="brightness" tabindex="0" role="slider" aria-label="亮度">
         <div class="s-track"></div>
         <div class="s-face">
@@ -153,7 +156,7 @@
         </div>
       </div>
 
-      <div class="slider" id="s-contrast" data-id="contrast" tabindex="0" role="slider" aria-label="对比度">
+      <div class="slider" id="s-contrast" data-id="contrast" data-feature="contrast" tabindex="0" role="slider" aria-label="对比度">
         <div class="s-track"></div>
         <div class="s-face">
           <svg class="s-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path class="fill" d="M12 5a7 7 0 0 1 0 14z"/></svg>
@@ -166,6 +169,15 @@
           </div>
         </div>
       </div>
+
+      <!-- 普通显示器能力表里的其它常驻滑条 (如音量 0x62), app.js renderStdControls 填 -->
+      <div class="std-only" id="std-sliders"></div>
+
+      <!-- 笔记本内屏: 只有亮度, 说一句为什么 -->
+      <p class="panel-note" id="panel-note">内屏走系统背光，只有亮度可调；对比度、色温等是外接显示器的 DDC/CI 功能</p>
+
+      <!-- 插着但控制不了: 右栏只放原因卡, app.js renderWhy 按原因填 -->
+      <div class="module why" id="why"></div>
 
     </section>
   </main>

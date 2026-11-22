@@ -21,6 +21,7 @@ import version
 import winchrome  # 共享无边框窗口样式/缩放机制, 避免拉入其它界面依赖
 from ddcci_core import select_backend
 import nanwei_core as nw
+import std_controls
 from backends.raw_usb_backend import get_vcp_payload, set_vcp_payload
 
 HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
@@ -51,6 +52,23 @@ def _err(e, backend=None):
     return {"ok": False, "error": str(e) or e.__class__.__name__, "hint": hint}
 
 
+def _list_displays():
+    """系统里点亮的屏 (backends.displays)。取不到就当没有, 不影响 DDC/CI 那几条路。"""
+    try:
+        from backends.displays import list_displays
+        return list_displays()
+    except Exception:
+        return []
+
+
+def _dead_target(n, d):
+    """插着但控制不了的一台。reason: "ddc" = DDC/CI 没应答; "panel" = 内屏系统背光也调不了。"""
+    return {"id": "none:%d:%s" % (n, d.get("gdi") or d.get("edid_id") or n), "backend": "none",
+            "address": None, "mon_id": n, "description": d.get("name") or d.get("edid_id") or "未知显示器",
+            "model": "none", "recommended": False, "controllable": False, "reason": "ddc",
+            "conn": d.get("conn", ""), "adapter": d.get("adapter", ""), "vendor": d.get("vendor", "")}
+
+
 class Api:
     """JS 桥。所有方法返回 JSON-able 状态对象, 不抛异常给前端; 附 tx 帧十六进制供日志窗。"""
 
@@ -58,6 +76,7 @@ class Api:
         self._backend_name = backend_name
         self._be = None
         self._dev = None
+        self._caps_cache = {}     # 扫描时读到的能力表 {目标 id: caps 串}, 连接时直接用
         self._settings_path = settings_path or _default_settings_path()
         self._model = self._load_settings().get("model", nw.DEFAULT_MODEL)
         if self._model not in nw.MODEL_IDS:
@@ -126,18 +145,27 @@ class Api:
             return _err(e)
 
     def _model_cls(self):
-        return {"216": nw.Monitor216, "std": nw.MonitorStd}.get(self._model, nw.NanweiMonitor)
+        return {"216": nw.Monitor216, "std": nw.MonitorStd, "panel": nw.MonitorPanel}.get(self._model, nw.NanweiMonitor)
 
     # ---- 连接 / 选显示器 ----
     def discover_targets(self):
-        """扫描可用控制路径。地址 0x5E/0x6E 都探, 每台应答的显示器自动识别机型
-        (nw.detect_model), 前端选中哪个目标就按它的机型切界面 —— 客户不用手选机型。
+        """扫描连着的所有显示器, 能控的给控制路径, 控不了的也列出来 (灰着显示 + 原因)。
+
+        - USB 小板 / 显卡通道: 地址 0x5E/0x6E 都探, 应答的按回包自动识别机型 (nw.detect_model)。
+        - 系统 DDC/CI (dxva2): 应答的 = 标准显示器 (std); 不应答的外接屏 = 控制不了 (model "none")。
+        - 笔记本内屏: 走系统背光接口 (wmi), 只能调亮度 (model "panel")。
+        - 远程软件的虚拟显示器 (ToDesk / 向日葵 ...) 不列。
+        前端选中哪个目标就按它的机型切界面 —— 客户不用手选机型。
 
         快扫: gpu 只探显示器级通道 (fallback_scan=False), 启动明显更快;
         全部落空时才放开 line 盲扫重扫一次 gpu (保底不丢功能)。
         """
         targets = []
         errors = []
+        displays = _list_displays()
+        by_gdi = {}
+        for d in displays:
+            by_gdi.setdefault(d.get("gdi") or "", d)
 
         def scan(name, slave, **kw):
             be = None
@@ -151,17 +179,15 @@ class Api:
                         live.append(m)
                 for m in live:
                     tid = "%s:0x%02X:%s" % (name, slave, m.id)
-                    # 系统 DDC/CI 只有标准 VCP 语义, 发不了 0xC0 自定义帧 -> 一律按标准显示器控。
-                    # (南微 0x5E 走不到这条; 216pin 要用长按/Gamma 得走 USB 小板或显卡通道。)
-                    model = "std" if name == "dxva2" else nw.detect_model(be, m.id)
                     targets.append({
                         "id": tid,
                         "backend": name,
                         "address": "0x%02X" % slave,
                         "mon_id": m.id,
                         "description": m.description,
-                        "model": model,
+                        "model": nw.detect_model(be, m.id),
                         "recommended": name == "rawusb",
+                        "controllable": True,
                     })
             except Exception as e:
                 errors.append("%s 0x%02X: %s" % (name, slave, str(e) or e.__class__.__name__))
@@ -173,28 +199,110 @@ class Api:
                         pass
 
         backends = [self._backend_name]
-        for name in ("rawusb", "gpu", "dxva2"):
+        for name in ("rawusb", "gpu"):
             if name not in backends:
                 backends.append(name)
-        slaves = nw.ALL_SLAVES
         for name in backends:
-            if name == "dxva2":
-                scan(name, 0x6E)          # 系统接口地址写死 0x6E, 不用每个地址扫一遍
+            if name in ("dxva2", "wmi"):
                 continue
-            for slave in slaves:
+            for slave in nw.ALL_SLAVES:
                 if name == "gpu":
                     scan(name, slave, fallback_scan=False)
                 else:
                     scan(name, slave)
         if not targets:
             errors.append("快扫无目标, 放开 line 盲扫重试 gpu")
-            for slave in slaves:
+            for slave in nw.ALL_SLAVES:
                 scan("gpu", slave, fallback_scan=True)
-        # 系统 DDC/CI 排最后: 同时扫到南微机和普通显示器时, 默认连南微机
-        order = {"rawusb": 0, "gpu": 1, "dxva2": 2}
-        targets.sort(key=lambda t: (0 if t["recommended"] else 1, order.get(t["backend"], 9),
-                                    t["address"], t["mon_id"]))
+
+        seen_gdi = set()
+        self._scan_system(targets, errors, by_gdi, seen_gdi)
+        self._scan_panels(targets, errors, displays)
+        # 系统列出来了但 dxva2 没给物理显示器句柄的外接屏: 同样算"连着但控制不了"
+        for d in displays:
+            if d.get("virtual") or d.get("internal") or (d.get("gdi") or "") in seen_gdi:
+                continue
+            targets.append(_dead_target(len(targets), d))
+
+        # 同一台屏既从 USB 小板 / 显卡通道控上了, 系统 DDC/CI 那边又不应答: 别再列一条"控制不了"
+        live_names = {t["description"].strip().lower() for t in targets if t["controllable"]}
+        targets = [t for t in targets if t["controllable"] or t["description"].strip().lower() not in live_names]
+
+        # 菜单里每台后面那句"能控什么"
+        for t in targets:
+            if "cap" not in t:
+                t["cap"] = ("全部功能" if t["model"] in ("156", "216") else "只能调亮度" if t["model"] == "panel"
+                            else "调不了亮度" if t.get("reason") == "panel" else "无应答")
+        # 排序: 推荐 (USB 小板) > 显卡 > 系统 DDC/CI > 内屏 > 控制不了
+        order = {"rawusb": 0, "gpu": 1, "dxva2": 2, "wmi": 3, "none": 9}
+        targets.sort(key=lambda t: (0 if t["controllable"] else 1, 0 if t["recommended"] else 1,
+                                    order.get(t["backend"], 8), t["address"] or "", str(t["mon_id"])))
         return {"ok": True, "targets": targets, "errors": errors}
+
+    def _scan_system(self, targets, errors, by_gdi, seen_gdi):
+        """系统 DDC/CI (dxva2, 地址写死 0x6E): 应答的 = 标准显示器; 不应答的外接屏 = 控制不了。"""
+        be = None
+        try:
+            be = select_backend("dxva2", slave=0x6E)
+            for m in be.enum_monitors():
+                gdi = be.gdi_of(m.id) if hasattr(be, "gdi_of") else ""
+                d = by_gdi.get(gdi) or {}
+                seen_gdi.add(gdi)
+                if d.get("virtual"):
+                    continue
+                # 系统 DDC/CI 只有标准 VCP 语义, 发不了 0xC0 自定义帧 -> 一律按标准显示器控。
+                # (南微 0x5E 走不到这条; 216pin 要用长按/Gamma 得走 USB 小板或显卡通道。)
+                if be.get_vcp(m.id, nw.OP_BRIGHTNESS) is not None:
+                    tid = "dxva2:0x6E:%s" % m.id
+                    try:
+                        caps = be.read_caps(m.id)
+                    except Exception:
+                        caps = None
+                    ctl = std_controls.build(caps, probe=lambda op, i=m.id: be.get_vcp(i, op))
+                    self._caps_cache[tid] = caps
+                    targets.append({
+                        "id": tid, "backend": "dxva2", "address": "0x6E",
+                        "mon_id": m.id, "description": m.description, "model": "std",
+                        "recommended": False, "controllable": True, "cap": std_controls.summary(ctl),
+                        "conn": d.get("conn", ""), "adapter": d.get("adapter", "")})
+                elif not d.get("internal"):
+                    t = _dead_target(len(targets), d)
+                    if not d.get("name"):
+                        t["description"] = m.description
+                    targets.append(t)
+                # 内屏不回 DDC/CI 是正常的, 交给 _scan_panels 走系统背光
+        except Exception as e:
+            errors.append("dxva2 0x6E: %s" % (str(e) or e.__class__.__name__))
+        finally:
+            if be is not None:
+                try:
+                    be.close()
+                except Exception:
+                    pass
+
+    def _scan_panels(self, targets, errors, displays):
+        """笔记本内屏: 系统背光接口能调就给亮度; 调不了也列出来 (灰着), 不让它凭空消失。"""
+        internal = [d for d in displays if d.get("internal")]
+        found = set()
+        try:
+            be = select_backend("wmi")
+            for m in be.enum_monitors():
+                eid = be.edid_id(m.id) if hasattr(be, "edid_id") else ""
+                found.add(eid)
+                d = next((x for x in internal if x.get("edid_id") == eid), {})
+                targets.append({
+                    "id": "wmi:panel:%s" % m.id, "backend": "wmi", "address": None,
+                    "mon_id": m.id, "description": "笔记本内屏", "model": "panel",
+                    "recommended": False, "controllable": True,
+                    "edid_id": eid, "conn": "内置屏", "adapter": d.get("adapter", "")})
+        except Exception as e:
+            errors.append("wmi: %s" % (str(e) or e.__class__.__name__))
+        for d in internal:
+            if d.get("edid_id") not in found:
+                t = _dead_target(len(targets), d)
+                t["description"] = "笔记本内屏"
+                t["reason"] = "panel"
+                targets.append(t)
 
     def connect_target(self, target):
         """按 discover_targets 返回的路径建链并选中显示器。"""
@@ -204,6 +312,9 @@ class Api:
             self._be = None
             self._dev = None
             backend_name = str(target.get("backend") or self._backend_name)
+            if backend_name == "none" or target.get("controllable") is False:
+                return {"ok": False, "backend": "none", "hint": None,
+                        "error": "这台显示器控制不了 (没回应 DDC/CI)"}
             slave = int(str(target.get("address") or "0x5E"), 0)
             mon_id = int(target.get("mon_id", 0))
             model = str(target.get("model") or self._model)
@@ -217,9 +328,12 @@ class Api:
             if not mons:
                 raise RuntimeError("后端 %s 没枚举到显示器" % backend_name)
             self._dev = nw.make_monitor(self._model, self._be, mon_id)
+            if hasattr(self._dev, "controls"):
+                self._dev.controls(caps=self._caps_cache.get(str(target.get("id"))))
             versions = self._dev.versions()
             desc = next((m.description for m in mons if m.id == mon_id), mons[0].description)
-            return {"ok": True, "backend": backend_name, "address": "0x%02X" % self._be.address,
+            addr = self._be.address
+            return {"ok": True, "backend": backend_name, "address": None if addr is None else "0x%02X" % addr,
                     "mon_id": mon_id, "description": desc, "versions": versions,
                     "model": self._model, "meta": self.protocol_meta()}
         except Exception as e:
@@ -269,7 +383,7 @@ class Api:
         try:
             dev = self._ensure()
             r = dev.get(int(op))
-            tx = nw.frame_hex(get_vcp_payload(int(op)), dev.slave)
+            tx = dev.tx_get(int(op)) if hasattr(dev, "tx_get") else nw.frame_hex(get_vcp_payload(int(op)), dev.slave)
             if r is None:
                 return {"ok": False, "error": "无应答", "tx": tx}
             return {"ok": True, "current": r[0], "maximum": r[1], "tx": tx}
@@ -279,8 +393,13 @@ class Api:
     def set_param(self, op, value):
         try:
             dev = self._ensure()
-            dev.set(int(op), int(value))
-            return {"ok": True, "tx": nw.frame_hex(set_vcp_payload(int(op), int(value)), dev.slave)}
+            done = dev.set(int(op), int(value))
+            tx = (dev.tx_set(int(op), int(value)) if hasattr(dev, "tx_set")
+                  else nw.frame_hex(set_vcp_payload(int(op), int(value)), dev.slave))
+            # 系统 DDC/CI / 系统背光明确说没写进去就报错; 南微 / 216 那几条路实机验过, 行为不动
+            if done is False and isinstance(dev, nw.MonitorStd):
+                return {"ok": False, "error": "无应答", "tx": tx}
+            return {"ok": True, "tx": tx}
         except Exception as e:
             return _err(e)
 
@@ -373,12 +492,15 @@ class Api:
         return {"ok": True,
                 "model": self._model,
                 "features": {"macros": info["macros"], "hold": info["hold"],
-                             "keys": info["keys"], "choices": info["choices"]},
+                             "keys": info["keys"], "choices": info["choices"],
+                             "contrast": info.get("contrast", True)},
                 "colortemp": cls.COLORTEMP,
                 "gamma": cls.GAMMA,
                 "keypad": cls.KEYPAD,          # 216pin 的 7 键 (编号/推测功能); 156pin 为 None 用固定 4 键
                 "ops": {"brightness": nw.OP_BRIGHTNESS, "contrast": nw.OP_CONTRAST,
-                        "colortemp": nw.OP_COLORTEMP, "gamma": nw.OP_GAMMA}}
+                        "colortemp": nw.OP_COLORTEMP, "gamma": nw.OP_GAMMA},
+                # 普通显示器 / 内屏: 按能力表出的控件清单 (std_controls); 南微 / 216 为空, 界面走固定布局
+                "controls": self._dev.controls() if hasattr(self._dev, "controls") else []}
 
     # ---- 版本 / 检查更新 (仓库公开, 匿名对比 GitHub) ----
     def app_version(self):

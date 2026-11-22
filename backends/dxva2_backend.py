@@ -190,11 +190,13 @@ class Dxva2Backend(Backend):
     def __init__(self):
         self._handles = []   # mon_id -> hPhysicalMonitor
         self._descs = []     # mon_id -> 描述
+        self._gdis = []      # mon_id -> GDI 设备名 (如 DISPLAY1), 和 displays.list_displays 对账用
 
     def enum_monitors(self):
         self.close()  # 释放上一轮句柄, 避免泄漏
         self._handles = []
         self._descs = []
+        self._gdis = []
         edid_names = _edid_names_by_gdi_device()
         for hmon in _enum_hmonitors():
             count = wintypes.DWORD()
@@ -207,12 +209,18 @@ class Dxva2Backend(Backend):
                 continue
             # 优先用 EDID 0xFC 机型名 (驱动描述对没装厂商 INF 的屏只会是
             # "Generic PnP Monitor"); 克隆模式一个 hmon 带多台, 按序对应
-            names = edid_names.get(_gdi_device_of(hmon), [])
+            gdi = _gdi_device_of(hmon)
+            names = edid_names.get(gdi, [])
             for i, pm in enumerate(arr):
                 name = names[i] if i < len(names) else None
                 self._descs.append(name or pm.szPhysicalMonitorDescription)
                 self._handles.append(pm.hPhysicalMonitor)
+                self._gdis.append(gdi or "")
         return [Monitor(i, d) for i, d in enumerate(self._descs)]
+
+    def gdi_of(self, mon_id):
+        """这台物理显示器挂在哪个 GDI 设备 (如 DISPLAY1) 上; 不知道返回 ""。"""
+        return self._gdis[mon_id] if 0 <= mon_id < len(self._gdis) else ""
 
     def _handle(self, mon_id):
         """按 mon_id 取句柄。未枚举过则先枚举。越界抛 IndexError。"""
@@ -256,3 +264,4 @@ class Dxva2Backend(Backend):
                 pass
         self._handles = []
         self._descs = []
+        self._gdis = []

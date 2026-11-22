@@ -10,15 +10,18 @@ from backends.base import Backend, Monitor
 from backends.dxva2_backend import Dxva2Backend
 from backends.raw_usb_backend import RawUsbBackend
 from backends.gpu_i2c_backend import GpuI2CBackend
+from backends.wmi_backend import WmiBacklightBackend
 
 # 后端注册表。
 # - dxva2  = Backend A: Windows 标准 DDC/CI, 借显卡视频通道, 依赖面板活动。
 # - rawusb = Backend B: Realtek USB ISP 小板裸 USB 管道, 旁路 I²C, 不依赖面板开着。
 # - gpu    = Backend C: 显卡原始 I²C (NVAPI/ADL 自动探测), 非标地址 0x5E 用, 南微控制台最终通道。
+# - wmi    = 笔记本内屏: 系统背光接口, 只有亮度 (内屏不走 DDC/CI)。
 _BACKENDS = {
     "dxva2": Dxva2Backend,
     "rawusb": RawUsbBackend,
     "gpu": GpuI2CBackend,
+    "wmi": WmiBacklightBackend,
 }
 
 

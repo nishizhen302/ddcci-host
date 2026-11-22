@@ -35,16 +35,30 @@ const DEMO_META_216 = {
   ops: { brightness: 0x10, contrast: 0x12, colortemp: 0x14, gamma: 0x72 },
 };
 const DEMO_META_STD = {
-  ok: true, model: "std", features: { macros: false, hold: false, keys: false, choices: false },
+  ok: true, model: "std", features: { macros: false, hold: false, keys: false, choices: false, contrast: true },
   colortemp: [], gamma: [],
   ops: { brightness: 0x10, contrast: 0x12, colortemp: 0x14, gamma: 0x72 },
+  controls: [
+    { op: 0x10, name: "亮度", kind: "range", place: "main" }, { op: 0x12, name: "对比度", kind: "range", place: "main" },
+    { op: 0x62, name: "音量", kind: "range", place: "main" },
+    { op: 0x87, name: "锐度", kind: "range", place: "more" }, { op: 0x16, name: "红色增益", kind: "range", place: "more" },
+    { op: 0x18, name: "绿色增益", kind: "range", place: "more" }, { op: 0x1A, name: "蓝色增益", kind: "range", place: "more" },
+    { op: 0x60, name: "输入源", kind: "choice", place: "tile", options: [{ value: 0x0F, label: "DP 1" }, { value: 0x11, label: "HDMI 1" }, { value: 0x12, label: "HDMI 2" }, { value: 0x1B, label: "USB-C" }] },
+    { op: 0x14, name: "色温预设", kind: "choice", place: "tile", options: [{ value: 0x01, label: "sRGB" }, { value: 0x05, label: "6500K" }, { value: 0x06, label: "7500K" }, { value: 0x08, label: "9300K" }, { value: 0x0B, label: "用户 1" }] },
+    { op: 0xDC, name: "显示模式", kind: "choice", place: "more", options: [{ value: 0x00, label: "标准" }, { value: 0x03, label: "电影" }, { value: 0x05, label: "游戏" }] },
+    { op: 0x04, name: "恢复出厂", kind: "action", place: "action", value: 1, confirm: "显示器的亮度、色温、输入源等会回到出厂值。" },
+  ],
+};
+const DEMO_META_PANEL = {
+  ok: true, model: "panel", features: { macros: false, hold: false, keys: false, choices: false, contrast: false },
+  colortemp: [], gamma: [], ops: DEMO_META_STD.ops, controls: [{ op: 0x10, name: "亮度", kind: "range", place: "main" }],
 };
 const KEY_CODE = { menu: 0x01, left: 0x02, right: 0x03, exit: 0x05, ok: 0x04 };
 const demoBridge = {
   _model: "156",
   _v: { 0x10: [64, 100], 0x12: [72, 100], 0x14: [0x06, 0x0d], 0x72: [0x08, 0x0c] },
   async _lag(a, b) { await sleep((a || 70) + Math.random() * ((b || 150) - (a || 70))); },
-  _meta() { return this._model === "216" ? DEMO_META_216 : this._model === "std" ? DEMO_META_STD : DEMO_META; },
+  _meta() { return { "216": DEMO_META_216, std: DEMO_META_STD, panel: DEMO_META_PANEL }[this._model] || DEMO_META; },
   async models() {
     return { ok: true, current: this._model, models: [
       { id: "156", label: "156pin", title: "156pin 机型", desc: "南微协议 · 地址 0x5E", slaves: ["0x5E", "0x6E"], macros: true, hold: false },
@@ -57,16 +71,19 @@ const demoBridge = {
     return { ok: true, errors: [], targets: [
       { id: "rawusb:0x5E:0", backend: "rawusb", address: "0x5E", mon_id: 0, model: "156", description: "JRD UC1190_DVI", recommended: true },
       { id: "gpu:0x6E:1", backend: "gpu", address: "0x6E", mon_id: 1, model: "216", description: "JRD EC2272-DP", recommended: false },
-      { id: "dxva2:0x6E:2", backend: "dxva2", address: "0x6E", mon_id: 2, model: "std", description: "DELL U2724D", recommended: false },
-    ] };
+      { id: "dxva2:0x6E:2", backend: "dxva2", address: "0x6E", mon_id: 2, model: "std", description: "DELL U2724D", recommended: false, cap: "能力表 11 项", conn: "DP" },
+      { id: "wmi:panel:0", backend: "wmi", address: null, mon_id: 0, model: "panel", description: "笔记本内屏", recommended: false, cap: "只能调亮度", edid_id: "AUO6DA8", conn: "内置屏" },
+      { id: "none:4:D4", backend: "none", address: null, mon_id: 4, model: "none", description: "LG 27UL850", recommended: false, controllable: false, reason: "ddc", cap: "无应答", conn: "HDMI", adapter: "Intel(R) Graphics", vendor: "intel" },
+    ].map((t) => Object.assign({ controllable: true, cap: "全部功能" }, t)) };
   },
   async connect_target(t) {
     await this._lag(200, 320);
     this._model = t.model || "156";
     if (this._model === "216") { this._v[0x14] = [0x05, 0x0b]; this._v[0x72] = [3, 7]; }
+    else if (this._model === "std") { this._v[0x14] = [0x05, 0x0d]; this._v[0x60] = [0x0F, 0x1b]; this._v[0x62] = [40, 100]; this._v[0xDC] = [0, 5]; }
     else { this._v[0x14] = [0x06, 0x0d]; this._v[0x72] = [0x08, 0x0c]; }
     return { ok: true, backend: t.backend, address: t.address, mon_id: t.mon_id, description: t.description,
-      versions: this._model === "216" ? { hw: null, sw: 1 } : this._model === "std" ? { hw: null, sw: null } : { hw: 101, sw: 101 }, model: this._model, meta: this._meta() };
+      versions: this._model === "216" ? { hw: null, sw: 1 } : this._model === "156" ? { hw: 101, sw: 101 } : { hw: null, sw: null }, model: this._model, meta: this._meta() };
   },
   async protocol_meta() { return this._meta(); },
   async get_param(op) {
@@ -188,6 +205,7 @@ function islandIdle() {
   if (st === "scan") island(`<span class="is-ico">${spinner()}</span>${esc($("#dev-name").dataset.scanText || "正在查找显示器")}`);
   else if (st === "ok") island('<span class="is-ico"><i class="is-dot"></i></span>已连接');
   else if (st === "err") island('<span class="is-ico"><i class="is-dot red"></i></span>连接失败');
+  else if (CURRENT && CURRENT.controllable === false) island('<span class="is-ico"><i class="is-dot red"></i></span>控制不了');
   else island('<span class="is-ico"><i class="is-dot red"></i></span>未找到显示器');
 }
 function islandResult(ok, html, err) {
@@ -411,6 +429,7 @@ async function chooseGamma(i) {
 const expand = $("#expand"), scrim = $("#scrim");
 let openKind = null;
 function expandBody(kind) {
+  if (kind === "more" || kind.indexOf("cap-") === 0) return stdExpandBody(kind);
   if (kind === "colortemp") {
     return `<div class="ex-body"><div class="ex-head"><b>色温</b><span>白点预设</span><span class="flex"></span><button class="pill" data-done type="button">完成</button></div>
       <div class="temps${META.colortemp.length > 3 ? " many" : ""}">${META.colortemp.map((o, i) =>
@@ -451,6 +470,7 @@ function openExpand(kind) {
   $("[data-done]", expand).addEventListener("click", closeExpand);
   $$(".tp", expand).forEach((b) => b.addEventListener("click", () => chooseColortemp(Number(b.dataset.i))));
   $$(".segc button", expand).forEach((b) => b.addEventListener("click", () => chooseGamma(Number(b.dataset.i))));
+  bindStdExpand(kind);
 }
 function closeExpand() {
   if (!openKind) return;
@@ -466,6 +486,150 @@ function closeExpand() {
 $("#t-colortemp").addEventListener("click", () => openExpand("colortemp"));
 $("#t-gamma").addEventListener("click", () => openExpand("gamma"));
 scrim.addEventListener("click", closeExpand);
+
+// ---------------------------------------------------------------- 普通显示器: 按能力表出控件
+// 后端 meta.controls (std_controls.build) = [{op, name, kind: range|choice|action, place: main|tile|more|action, options?}]
+// main = 右栏常驻滑条, tile = 常驻方块, more = 收进「更多设置」, action = 恢复出厂 (要确认)。2026-11-22 用户看样品定。
+const STD = { list: [], val: {}, max: {} };
+const STD_ICON = {
+  0x60: '<svg viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="10.5" rx="1.6"/><path d="M12 9v9M9 15.5l3 3 3-3"/></svg>',
+  0x14: '<svg viewBox="0 0 24 24"><path d="M10 13.6V5.5a2 2 0 1 1 4 0v8.1a3.8 3.8 0 1 1-4 0z"/><circle class="fill" cx="12" cy="16.6" r="1.6"/></svg>',
+  more: '<svg viewBox="0 0 24 24"><circle class="fill" cx="6.5" cy="12" r="1.6"/><circle class="fill" cx="12" cy="12" r="1.6"/><circle class="fill" cx="17.5" cy="12" r="1.6"/></svg>',
+  reset: '<svg viewBox="0 0 24 24"><path d="M5.5 12a6.5 6.5 0 1 0 2-4.7"/><path d="M5 4.5v3.5h3.5"/></svg>',
+  choice: '<svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h9"/></svg>',
+  vol: '<svg class="s-ico" viewBox="0 0 24 24"><path d="M5 9.5h3l4-3.5v12l-4-3.5H5z"/><path d="M15.5 9a4 4 0 0 1 0 6M17.8 6.8a7 7 0 0 1 0 10.4"/></svg>',
+  range: '<svg class="s-ico" viewBox="0 0 24 24"><path d="M5 8h14M5 16h14"/><circle cx="9" cy="8" r="2"/><circle cx="15" cy="16" r="2"/></svg>',
+};
+const stdCtl = (op) => STD.list.find((c) => c.op === Number(op));
+const optLabel = (c, v) => { const o = (c.options || []).find((x) => Number(x.value) === Number(v)); return o ? o.label : (v == null ? "--" : "0x" + hex(v)); };
+function stdTile(id, ico, ttl, val, cls) {
+  return `<button class="module tile${cls || ""}" id="t-${id}" type="button"><span class="t-ico${cls ? " red" : ""}">${ico}</span>` +
+    `<span class="t-txt"><span class="t-ttl">${esc(ttl)}</span><span class="t-val">${esc(val)}</span></span></button>`;
+}
+function renderStdControls(meta) {
+  const tiles = $("#std-tiles"), sl = $("#std-sliders");
+  STD.list = (meta && meta.model === "std" && meta.controls) || [];
+  STD.val = {}; STD.max = {};
+  tiles.innerHTML = ""; sl.innerHTML = "";
+  if (!STD.list.length) return;
+  // 能力表里没有对比度的屏, 把对比度滑条也藏掉
+  if (!stdCtl(META.ops.contrast)) $("#s-contrast").hidden = true;
+  const more = STD.list.filter((c) => c.place === "more");
+  let h = STD.list.filter((c) => c.place === "tile").map((c) => stdTile(`cap-${c.op}`, STD_ICON[c.op] || STD_ICON.choice, c.name, "--")).join("");
+  if (more.length) h += stdTile("more", STD_ICON.more, more.slice(0, 2).map((c) => c.name).join(" · ") + (more.length > 2 ? "…" : ""), `更多 ${more.length} 项`);
+  h += STD.list.filter((c) => c.place === "action").map((c) => stdTile(`act-${c.op}`, STD_ICON.reset, "需确认", c.name, " act")).join("");
+  tiles.innerHTML = h;
+  STD.list.filter((c) => c.place === "tile").forEach((c) => $(`#t-cap-${c.op}`).addEventListener("click", () => openExpand(`cap-${c.op}`)));
+  if (more.length) $("#t-more").addEventListener("click", () => openExpand("more"));
+  STD.list.filter((c) => c.place === "action").forEach((c) => $(`#t-act-${c.op}`).addEventListener("click", () => stdAction(c)));
+  // 亮度/对比度之外的常驻滑条 (音量等)
+  STD.list.filter((c) => c.place === "main" && c.op !== META.ops.brightness && c.op !== META.ops.contrast).forEach((c) => {
+    const id = "v" + hex(c.op), ico = c.op === 0x62 ? STD_ICON.vol : STD_ICON.range;
+    const face = (ink) => `<div class="s-face${ink ? " ink" : ""}">${ico}<span class="s-lbl">${esc(c.name)}</span><span class="s-val">--</span></div>`;
+    sl.insertAdjacentHTML("beforeend", `<div class="slider" id="s-${id}" tabindex="0" role="slider" aria-label="${esc(c.name)}">` +
+      `<div class="s-track"></div>${face(false)}<div class="s-fill">${face(true)}</div></div>`);
+    let last = 0;
+    SLIDERS[id] = makeSlider(id, c.name,
+      (v) => { const now = Date.now(); if (now - last >= 120) { last = now; io(c.name, () => bridge().set_param(c.op, v), { quiet: true }); } },
+      async (v) => {
+        const r = await io(`${c.name} ${v}`, () => bridge().set_param(c.op, v), { island: false });
+        if (r.ok) islandResult(true, `${esc(c.name)}<span class="is-sub">${v}</span>`); else islandResult(false, c.name, r.error);
+      });
+    SLIDERS[id].set(0, true);
+  });
+}
+async function readStd(c) {
+  const r = await io(`读取${c.name}`, () => bridge().get_param(c.op), { island: false, note: (x) => `→ ${c.kind === "choice" ? optLabel(c, x.current) : x.current + "/" + x.maximum}` });
+  if (!r.ok) return r;
+  STD.val[c.op] = r.current; STD.max[c.op] = r.maximum;
+  if (c.kind === "choice") { const v = $(`#t-cap-${c.op} .t-val`); if (v) v.textContent = optLabel(c, r.current); }
+  const sid = "v" + hex(c.op);
+  if (c.place === "main" && SLIDERS[sid]) { if (r.maximum) MAX[sid] = r.maximum; $("#s-" + sid).classList.add("anim"); SLIDERS[sid].set(r.current, true); }
+  return r;
+}
+async function readStdControls() {
+  // 常驻的先读 (滑条 + 方块); 「更多设置」里的打开时再读, 别让连接干等
+  for (const c of STD.list) {
+    if (c.op === META.ops.brightness || c.op === META.ops.contrast || c.kind === "action" || c.place === "more") continue;
+    await readStd(c);
+  }
+}
+async function stdChoose(c, v) {
+  const r = await io(`${c.name} ${optLabel(c, v)}`, () => bridge().set_param(c.op, v), { islandHtml: `${esc(c.name)}<span class="is-sub">${esc(optLabel(c, v))}</span>` });
+  if (r.ok) { STD.val[c.op] = Number(v); const t = $(`#t-cap-${c.op} .t-val`); if (t) t.textContent = optLabel(c, v); }
+  return r;
+}
+async function stdAction(c) {
+  const ok = await showAlert({
+    tone: "red", icon: SVG.monitor, title: `${c.name}？`, msg: c.confirm || "",
+    buttons: [{ text: c.name, kind: "danger" }, { text: "取消", cancel: true }],
+  });
+  if (!ok) return;
+  const r = await io(c.name, () => bridge().set_param(c.op, c.value == null ? 1 : c.value), { islandHtml: esc(c.name) });
+  if (r.ok) { await sleep(600); await readParam("brightness"); if (!$("#s-contrast").hidden) await readParam("contrast"); await readStdControls(); }
+}
+function stdExpandBody(kind) {
+  if (kind.indexOf("cap-") === 0) {
+    const c = stdCtl(kind.slice(4));
+    return `<div class="ex-body"><div class="ex-head"><b>${esc(c.name)}</b><span>选中后立即发送</span><span class="flex"></span><button class="pill" data-done type="button">完成</button></div>
+      <div class="opts">${c.options.map((o) => `<button class="opt${Number(o.value) === Number(STD.val[c.op]) ? " on" : ""}" data-op="${c.op}" data-v="${o.value}" type="button" title="${esc(o.label)}">${esc(o.label)}</button>`).join("")}</div></div>`;
+  }
+  const rows = STD.list.filter((c) => c.place === "more").map((c) => {
+    if (c.kind === "range") return `<div class="mrow" data-op="${c.op}"><b>${esc(c.name)}</b><input type="range" min="0" max="100" value="0" disabled><span class="mv">--</span></div>`;
+    if (c.kind === "choice") return `<div class="mrow" data-op="${c.op}"><b>${esc(c.name)}</b><span class="mopts">${c.options.map((o) => `<button class="opt" data-op="${c.op}" data-v="${o.value}" type="button">${esc(o.label)}</button>`).join("")}</span></div>`;
+    return `<div class="mrow" data-op="${c.op}"><b>${esc(c.name)}</b><button class="txtbtn" data-act="${c.op}" type="button">${esc(c.name)}…</button></div>`;
+  }).join("");
+  return `<div class="ex-body scroll"><div class="ex-head"><b>更多设置</b><span>按显示器自报的能力表</span><span class="flex"></span><button class="pill" data-done type="button">完成</button></div>${rows}</div>`;
+}
+function bindStdExpand(kind) {
+  $$(".opt[data-v]", expand).forEach((b) => b.addEventListener("click", async () => {
+    const c = stdCtl(b.dataset.op);
+    $$(`.opt[data-op="${c.op}"]`, expand).forEach((x) => x.classList.toggle("on", x === b));
+    await stdChoose(c, Number(b.dataset.v));
+  }));
+  if (kind !== "more") return;
+  $$("[data-act]", expand).forEach((b) => b.addEventListener("click", () => stdAction(stdCtl(b.dataset.act))));
+  // 一项一项读 (DDC/CI 一次只能有一条命令在路上, 并发会互相踩)
+  (async () => { for (const row of $$(".mrow", expand)) {
+    const c = stdCtl(row.dataset.op);
+    if (c.kind === "action") continue;
+    const r = await readStd(c);
+    if (openKind !== "more") return;
+    if (!r.ok) continue;
+    if (c.kind === "choice") { $$(".opt", row).forEach((x) => x.classList.toggle("on", Number(x.dataset.v) === Number(r.current))); continue; }
+    const inp = $("input", row), mv = $(".mv", row);
+    inp.max = r.maximum || 100; inp.value = r.current; inp.disabled = false; mv.textContent = r.current;
+    let last = 0;
+    inp.addEventListener("input", () => {
+      mv.textContent = inp.value;
+      const now = Date.now();
+      if (now - last >= 120) { last = now; io(c.name, () => bridge().set_param(c.op, Number(inp.value)), { quiet: true }); }
+    });
+    inp.addEventListener("change", () => io(`${c.name} ${inp.value}`, () => bridge().set_param(c.op, Number(inp.value)), { islandHtml: `${esc(c.name)}<span class="is-sub">${inp.value}</span>` }));
+  } })();
+}
+
+// 控制不了的那台: 右栏原因卡 (按可能性排; 南微 0x5E 那条只在没有英伟达/AMD 通道时说)
+function renderWhy(t) {
+  const conn = [t.conn, shortGpu(t.adapter)].filter(Boolean).join(" · ");
+  const items = t.reason === "panel" ? [
+    ["显卡驱动不是官方版", "装笔记本厂商或 Intel / AMD 官方显卡驱动后，再点「重新查找」"],
+    ["这台笔记本的亮度由厂商工具管", "用笔记本的亮度快捷键或厂商软件调"],
+  ] : [
+    ["显示器菜单里的 DDC/CI 关着", "在显示器 OSD 设置里打开，再点「重新查找」"],
+    ["中间隔着扩展坞、KVM 或有源转接头", "改用视频线直连电脑再试"],
+  ].concat(t.vendor === "nvidia" || t.vendor === "amd" ? [] : [["是南微机型 (0x5E)", "核显发不出这个地址，要插 USB 小板"]])
+    .concat([["显示器本身不带 DDC/CI", "部分电视、便宜屏没有这个功能"]]);
+  const head = t.reason === "panel" ? "这块内屏调不了亮度" : "这台显示器没回应控制命令";
+  const sub = t.reason === "panel" ? "系统认得这块内屏，但系统背光接口用不了"
+    : `系统认得它${conn ? ` (${esc(conn)})` : ""}，但 DDC/CI 发过去没有回应`;
+  $("#why").innerHTML =
+    `<div class="why-hd"><span class="t-ico gray"><svg viewBox="0 0 24 24"><path d="M12 7.5v5.5"/><circle class="fill" cx="12" cy="16.6" r="1.3"/></svg></span>` +
+    `<span><b>${head}</b><small>${sub}</small></span></div>` +
+    `<ol>${items.map(([a, b]) => `<li><b>${a}</b><span>${b}</span></li>`).join("")}</ol>` +
+    `<div class="why-ft"><span class="why-mut">点「通信记录」看发了什么、回了什么</span><button class="pill" id="why-rescan" type="button">重新查找</button></div>`;
+  $("#why-rescan").addEventListener("click", () => refresh());
+}
 
 // ---------------------------------------------------------------- OSD 按键
 const KEY_LBL = { menu: "MENU", left: "LEFT", right: "RIGHT", exit: "EXIT", ok: "OK" };
@@ -705,6 +869,7 @@ function applyModel(meta) {
   $$("[data-model]").forEach((el) => { el.hidden = el.dataset.model !== meta.model; });
   $$("[data-feature]").forEach((el) => { el.hidden = !hasFeature(el.dataset.feature); });
   renderKeypad(meta);
+  renderStdControls(meta);
   VAL.ctIndex = clamp(VAL.ctIndex, 0, meta.colortemp.length - 1);
   VAL.gIndex = clamp(VAL.gIndex, 0, meta.gamma.length - 1);
   $("#ct-val").textContent = "--";
@@ -717,15 +882,26 @@ async function initModels() {
 }
 
 // ---------------------------------------------------------------- 设备菜单 / 连接
-const PATH_NAME = { rawusb: "USB 小板", gpu: "显卡", dxva2: "系统 DDC/CI" };
+const PATH_NAME = { rawusb: "USB 小板", gpu: "显卡", dxva2: "系统 DDC/CI", wmi: "系统背光" };
+const shortGpu = (a) => String(a || "").replace(/\((R|TM)\)/g, "").replace(/\s+/g, " ").trim();
+// 界面分四种: 南微/216 全功能 / 普通显示器按能力表 / 笔记本内屏只有亮度 / 控制不了 (灰着 + 原因)
+const viewOf = (t) => (!t ? "full" : t.controllable === false ? "none" : t.model === "panel" ? "panel" : t.model === "std" ? "std" : "full");
+const pathOf = (t) => (t.backend === "wmi" ? "系统背光" : `${PATH_NAME[t.backend] || t.backend} · ${t.address}`);
 const menu = $("#dev-menu");
 function closeMenu() { menu.classList.remove("open"); $("#dev-pick").classList.remove("open"); }
 function renderMenu() {
-  let h = '<div class="m-hd">控制路径</div>';
-  TARGETS.forEach((t) => {
-    h += `<button class="m-it" type="button" data-id="${esc(t.id)}" title="${esc(t.id)}">${CURRENT && CURRENT.id === t.id ? SVG.tick : ""}` +
-      `<span><b>${esc(t.description)}</b><small>通过 ${PATH_NAME[t.backend] || t.backend} · ${esc(t.address)}</small></span>${t.recommended ? "<em>推荐</em>" : ""}</button>`;
-  });
+  // 能控的在上, 控不了的灰着放下面 (2026-11-22 用户看样品定); 每台后面一句"能控什么" (后端给的 t.cap)
+  const item = (t) => {
+    const dead = t.controllable === false;
+    const sub = dead ? [t.conn, shortGpu(t.adapter)].filter(Boolean).join(" · ") || "DDC/CI 无应答"
+      : t.backend === "wmi" ? [t.edid_id, "系统背光"].filter(Boolean).join(" · ") : `通过 ${PATH_NAME[t.backend] || t.backend} · ${t.address}`;
+    return `<button class="m-it${dead ? " dead" : ""}" type="button" data-id="${esc(t.id)}" title="${esc(t.id)}">${CURRENT && CURRENT.id === t.id ? SVG.tick : ""}` +
+      `<span><b>${esc(t.description)}${t.cap ? `&nbsp;&nbsp;<i class="mcap">${esc(t.cap)}</i>` : ""}</b><small>${esc(sub)}</small></span>${t.recommended ? "<em>推荐</em>" : ""}</button>`;
+  };
+  const live = TARGETS.filter((t) => t.controllable !== false), dead = TARGETS.filter((t) => t.controllable === false);
+  let h = "";
+  if (live.length) h += '<div class="m-hd">可以控制</div>' + live.map(item).join("");
+  if (dead.length) h += (live.length ? '<div class="m-sep"></div>' : "") + '<div class="m-hd">连着，但控制不了</div>' + dead.map(item).join("");
   h += `<div class="m-sep"></div><button class="m-it plain" type="button" data-rescan>重新查找显示器</button>`;
   menu.innerHTML = h;
   $$(".m-it[data-id]", menu).forEach((b) => b.addEventListener("click", () => { closeMenu(); selectTarget(b.dataset.id); }));
@@ -752,9 +928,10 @@ function setLink(st) { app.dataset.link = st; islandIdle(); renderPicture(); ren
 let lastError = "";
 function renderStatus() {
   const st = app.dataset.link, t = CURRENT;
-  const path = t ? `${PATH_NAME[t.backend] || t.backend} · ${t.address}` : "";
+  const path = t && t.controllable !== false ? pathOf(t) : "";
   $("#dev-path").textContent =
-    st === "ok" ? `已连接 · ${path}`
+    t && t.controllable === false ? (t.reason === "panel" ? "控制不了 · 系统背光不可用" : "控制不了 · DDC/CI 无应答")
+    : st === "ok" ? `已连接 · ${path}`
     : st === "scan" ? (t ? `正在连接 · ${path}` : "正在查找显示器…")
     : st === "err" ? `连接失败 · ${lastError || "无应答"}`
     : "未找到 · 点名称重新查找";
@@ -766,7 +943,12 @@ function setDevice(t, res) {
   // 216pin 不支持 0xE0 且 0xC9 固定回 1 (见 docs/protocol-216pin.md), 那个 1 不代表真实版本,
   // 所以读不到硬件版本的机型整行不显示, 免得摆出一个误导人的数。
   const v = res && res.versions;
-  $("#dev-fw").innerHTML = v && v.hw != null && v.sw != null ? `显示器固件 · 软件版本 ${v.sw}` : "&nbsp;";
+  const view = viewOf(t);
+  $("#dev-fw").innerHTML = v && v.hw != null && v.sw != null ? `显示器固件 · 软件版本 ${v.sw}`
+    : view === "none" ? esc([t.conn, shortGpu(t.adapter)].filter(Boolean).join(" · ")) || "&nbsp;"
+    : view === "panel" ? esc([t.edid_id, "内置屏"].filter(Boolean).join(" · "))
+    : view === "std" ? esc([t.conn, "按显示器自报的能力表"].filter(Boolean).join(" · "))
+    : "&nbsp;";
   renderStatus();
 }
 let refreshing = false;
@@ -797,6 +979,16 @@ async function refresh() {
 async function selectTarget(id) {
   const t = TARGETS.find((x) => x.id === id) || TARGETS[0];
   if (!t || holding) return;            // 长按中不许换目标 (后端正按着键)
+  closeExpand();
+  app.dataset.view = viewOf(t);
+  if (t.controllable === false) {       // 控制不了: 不建链, 右栏换成原因卡
+    app.classList.remove("screen-on");
+    renderWhy(t);
+    setDevice(t, null);
+    setLink("none");
+    log(`选择 ${t.description}`, "", false, t.reason === "panel" ? "系统背光不可用" : "DDC/CI 无应答");
+    return;
+  }
   app.classList.remove("screen-on");
   $("#dev-name").dataset.scanText = "正在连接";
   setLink("scan");
@@ -811,7 +1003,8 @@ async function selectTarget(id) {
   island(`<span class="is-ico is-check">${SVG.check}</span>已连接`, 2200);   // 不显示 156pin/216pin 这类内部机型名 (2026-10-12 用户要求)
   app.classList.add("screen-on");
   await readParam("brightness");
-  await readParam("contrast");
+  if (!$("#s-contrast").hidden) await readParam("contrast");
+  if (app.dataset.view === "std") { await readStdControls(); return; }
   if (!hasFeature("choices")) return;
   await readDiscrete("colortemp");
   await readDiscrete("gamma");

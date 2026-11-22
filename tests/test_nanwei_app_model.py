@@ -23,7 +23,7 @@ class _Be:
         _Be.opened.append((name, slave))
 
     def enum_monitors(self):
-        return [_Mon(0)]
+        return [] if self.name == "wmi" else [_Mon(0)]      # 默认没有内屏; 内屏用例单独造
 
     def get_vcp(self, mon_id, code):
         if code == nw.OP_GAMMA and self.address == 0x6E:
@@ -48,6 +48,7 @@ def api(monkeypatch, settings):
     _Be.opened = []
     monkeypatch.setattr(app_nanwei, "select_backend",
                         lambda name, slave=0x5E, **kw: _Be(name, slave))
+    monkeypatch.setattr(app_nanwei, "_list_displays", lambda: [])    # 不读本机真显示器
     return app_nanwei.Api(backend_name="rawusb", settings_path=settings)
 
 
@@ -91,7 +92,7 @@ def test_connecting_a_target_switches_to_its_model(api):
 def test_select_216_meta_then_connect_216_target(api):
     meta = api.select_model("216")
     assert meta["ok"] and meta["model"] == "216"
-    assert meta["features"] == {"macros": False, "hold": True, "keys": True, "choices": True}
+    assert meta["features"] == {"macros": False, "hold": True, "keys": True, "choices": True, "contrast": True}
     assert [o["value"] for o in meta["colortemp"]] == [o["value"] for o in nw.COLORTEMP_VALUES_216]
     targets = [t for t in api.discover_targets()["targets"] if t["model"] == "216"]
     r = api.connect_target(targets[0])
@@ -147,7 +148,8 @@ def test_connect_standard_monitor_only_brightness_contrast(api):
     t = next(t for t in api.discover_targets()["targets"] if t["backend"] == "dxva2")
     r = api.connect_target(t)
     assert r["ok"] and r["model"] == "std"
-    assert r["meta"]["features"] == {"macros": False, "hold": False, "keys": False, "choices": False}
+    assert r["meta"]["features"] == {"macros": False, "hold": False, "keys": False, "choices": False,
+                                     "contrast": True}
     assert r["versions"] == {"hw": None, "sw": None}
     assert isinstance(api._dev, nw.MonitorStd)
     assert api.get_param(nw.OP_BRIGHTNESS)["ok"] is True

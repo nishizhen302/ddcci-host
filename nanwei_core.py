@@ -300,8 +300,14 @@ def detect_model(backend, mon_id):
     return "216"
 
 
+def _std_choice_ops():
+    import std_controls
+    return {c[0] for c in std_controls.CHOICES}
+
+
 class MonitorStd(NanweiMonitor):
-    """标准显示器 (戴尔等, 经 Windows 系统 DDC/CI 接口扫到): 只有亮度 / 对比度两个标准 VCP。
+    """标准显示器 (戴尔等, 经 Windows 系统 DDC/CI 接口扫到): 按它自报的 capabilities 能控什么给什么
+    (控件清单见 std_controls.build; 读不到能力表时至少有亮度 / 对比度)。
 
     不发 0xC0 自定义帧, 也不读南微的版本码 —— 别人家的显示器不认这些。
     """
@@ -313,11 +319,63 @@ class MonitorStd(NanweiMonitor):
     def versions(self):
         return {"hw": None, "sw": None}
 
+    def controls(self, caps=None):
+        """控件清单 (缓存)。caps = 扫描时已读到的能力表串, 省得再读一遍 (dxva2 读一次要 0.5~2s)。"""
+        if getattr(self, "_controls", None) is None:
+            import std_controls
+            if caps is None:
+                try:
+                    caps = self._be.read_caps(self._mon)
+                except Exception:
+                    caps = None
+            self._controls = std_controls.build(caps, probe=self.get)
+        return self._controls
+
+    def get(self, op):
+        """选项类 VCP (输入源/色温预设/显示模式...) 只取低字节: MCCS 里非连续值只在 SL 字节,
+        高字节有的屏乱填 (2026-11-22 实机 DELL SE2722H 读输入源回 0x1111 = HDMI 1 / 最大 0x1212)。"""
+        r = self._be.get_vcp(self._mon, op)
+        if r is not None and op in _std_choice_ops():
+            return r[0] & 0xFF, r[1] & 0xFF
+        return r
+
+    def set(self, op, value):
+        return self._be.set_vcp(self._mon, op, value & 0xFFFF)
+
     def _unsupported(self, *a, **kw):
-        raise NotImplementedError("标准显示器只支持亮度 / 对比度")
+        raise NotImplementedError("这台显示器不支持该操作")
 
     press_key = press_key_value = press_keys = enter_factory = start_aging = _unsupported
     set_choice = get_choice = _unsupported
+
+
+class MonitorPanel(MonitorStd):
+    """笔记本内屏: 走系统背光接口 (backends.wmi_backend), 只有亮度。
+
+    通信记录里没有 DDC/CI 帧可显示, tx_get / tx_set 给一句人话代替。
+    """
+
+    model = "panel"
+
+    def _unsupported(self, *a, **kw):
+        raise NotImplementedError("笔记本内屏只能调亮度")
+
+    def controls(self, caps=None):
+        return [{"op": OP_BRIGHTNESS, "name": "亮度", "kind": "range", "place": "main"}]
+
+    press_key = press_key_value = press_keys = enter_factory = start_aging = _unsupported
+    set_choice = get_choice = _unsupported
+
+    def set(self, op, value):
+        if op != OP_BRIGHTNESS:
+            raise NotImplementedError("笔记本内屏只能调亮度")
+        return self._be.set_vcp(self._mon, op, value)
+
+    def tx_get(self, op):
+        return "系统背光 · 读亮度"
+
+    def tx_set(self, op, value):
+        return "系统背光 · 亮度 = %d" % value
 
 
 # ---- 机型表 ----
@@ -332,6 +390,10 @@ MODELS = [
     {"id": "std", "label": "标准显示器", "title": "标准显示器",
      "desc": "系统 DDC/CI · 只控亮度/对比度", "slaves": [0x6E], "macros": False, "hold": False,
      "keys": False, "choices": False},
+    # 笔记本内屏: 不是 DDC/CI, 不参与按地址扫描 (slaves 空), 由 wmi 后端单独扫
+    {"id": "panel", "label": "笔记本内屏", "title": "笔记本内屏",
+     "desc": "系统背光 · 只能调亮度", "slaves": [], "macros": False, "hold": False,
+     "keys": False, "choices": False, "contrast": False},
 ]
 MODEL_IDS = [m["id"] for m in MODELS]
 ALL_SLAVES = sorted({a for m in MODELS for a in m["slaves"]})     # 扫描时两种机型的地址都扫
@@ -347,5 +409,5 @@ def model_info(model_id):
 
 def make_monitor(model_id, backend, mon_id=0):
     model_info(model_id)               # 未知机型直接报错
-    cls = {"216": Monitor216, "std": MonitorStd}.get(str(model_id), NanweiMonitor)
+    cls = {"216": Monitor216, "std": MonitorStd, "panel": MonitorPanel}.get(str(model_id), NanweiMonitor)
     return cls(backend, mon_id)
