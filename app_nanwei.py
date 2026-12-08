@@ -21,6 +21,7 @@ import version
 import winchrome  # 共享无边框窗口样式/缩放机制, 避免拉入其它界面依赖
 from ddcci_core import select_backend
 import nanwei_core as nw
+import runlog
 import std_controls
 from backends.raw_usb_backend import get_vcp_payload, set_vcp_payload
 
@@ -162,12 +163,20 @@ class Api:
         """
         targets = []
         errors = []
-        displays = _list_displays()
+        with runlog.step("列出系统显示器"):
+            displays = _list_displays()
+        for d in displays:
+            runlog.log("  显示器 %r edid=%s 接口=%s 内置=%s 虚拟=%s 显卡=%r" % (
+                d.get("name"), d.get("edid_id"), d.get("conn"), d.get("internal"), d.get("virtual"), d.get("adapter")))
         by_gdi = {}
         for d in displays:
             by_gdi.setdefault(d.get("gdi") or "", d)
 
         def scan(name, slave, **kw):
+            with runlog.step("扫描 %s 0x%02X %s" % (name, slave, kw or "")):
+                _scan(name, slave, **kw)
+
+        def _scan(name, slave, **kw):
             be = None
             try:
                 be = select_backend(name, slave=slave, **kw)
@@ -216,8 +225,10 @@ class Api:
                 scan("gpu", slave, fallback_scan=True)
 
         seen_gdi = set()
-        self._scan_system(targets, errors, by_gdi, seen_gdi)
-        self._scan_panels(targets, errors, displays)
+        with runlog.step("扫描系统 DDC/CI"):
+            self._scan_system(targets, errors, by_gdi, seen_gdi)
+        with runlog.step("扫描内屏背光"):
+            self._scan_panels(targets, errors, displays)
         # 系统列出来了但 dxva2 没给物理显示器句柄的外接屏: 同样算"连着但控制不了"
         for d in displays:
             if d.get("virtual") or d.get("internal") or (d.get("gdi") or "") in seen_gdi:
@@ -237,6 +248,9 @@ class Api:
         order = {"rawusb": 0, "gpu": 1, "dxva2": 2, "wmi": 3, "none": 9}
         targets.sort(key=lambda t: (0 if t["controllable"] else 1, 0 if t["recommended"] else 1,
                                     order.get(t["backend"], 8), t["address"] or "", str(t["mon_id"])))
+        for e in errors:
+            runlog.log("  扫描错误: " + e)
+        runlog.log("扫描结果: " + "; ".join("%s(%s)" % (t["description"], t["cap"]) for t in targets))
         return {"ok": True, "targets": targets, "errors": errors}
 
     def _scan_system(self, targets, errors, by_gdi, seen_gdi):
@@ -284,6 +298,11 @@ class Api:
         """笔记本内屏: 系统背光接口能调就给亮度; 调不了也列出来 (灰着), 不让它凭空消失。"""
         internal = [d for d in displays if d.get("internal")]
         found = set()
+        # 台式机 (系统列出来的屏里没有内置屏) 不碰背光接口: 2026-11-22 实机 Intel UHD 730 台式机上
+        # .NET 查 WmiMonitorBrightness 直接把整个进程带走 (日志停在这一步, 没有 Python 异常)。
+        if displays and not internal:
+            runlog.log("  没有内置屏, 跳过背光接口")
+            return
         try:
             be = select_backend("wmi")
             for m in be.enum_monitors():
@@ -306,6 +325,13 @@ class Api:
 
     def connect_target(self, target):
         """按 discover_targets 返回的路径建链并选中显示器。"""
+        with runlog.step("连接 %s" % (target or {}).get("id")):
+            r = self._connect_target(target)
+        if not r.get("ok"):
+            runlog.log("  连接失败: %s" % r.get("error"))
+        return r
+
+    def _connect_target(self, target):
         try:
             if self._be is not None:
                 self._be.close()
@@ -593,8 +619,9 @@ class Api:
 
 
 def main():
+    runlog.setup("v%s" % version.get_local().get("version"))
     backend_name = os.environ.get("DDCCI_BACKEND", "rawusb")
-    sys.stderr.write("[nanwei] backend = %s\n" % backend_name)
+    runlog.log("backend = %s" % backend_name)
     api = Api(backend_name=backend_name)
     webview.create_window(
         WIN_TITLE,
@@ -620,9 +647,15 @@ def main():
         except Exception:
             pass
     try:
+        runlog.log("窗口启动")
         webview.start(func, gui=gui, debug="--debug" in sys.argv)
+        runlog.log("窗口已关闭 (webview.start 返回)")
+    except BaseException as e:
+        runlog.log("webview.start 异常: %r" % e)
+        raise
     finally:
         api.shutdown()
+        runlog.log("退出")
     # 关窗后硬退: QtWebEngine (Win7 版) 的渲染器进程和 Qt 自己的清理线程会让
     # 主进程赖着不走, 任务管理器里就攒下一堆。后端已在上面关干净, 这里直接退。
     sys.stdout.flush()

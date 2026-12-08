@@ -39,6 +39,8 @@
 #define ID_GetOutputId  0xD995937Eu
 #define ID_I2CWrite     0xE812EB07u
 #define ID_I2CRead      0x2FDE12C5u
+#define ID_EnumPhysGPUs 0xE5AC921Fu   /* NvAPI_EnumPhysicalGPUs: I2C 的第一个参数该传它 */
+#define MAX_GPU 64
 
 #define MAX_MASK   16
 #define MAX_BYTES  128
@@ -72,6 +74,8 @@ static int g_handle_probed;             /* 1 = 探针确认过, 0 = 只是回退
 static unsigned int g_masks[MAX_MASK];
 static void *g_raw[MAX_MASK];           /* Enum 返回的原始句柄 (0xDE0000xx) */
 static int g_nmask;
+static void *g_gpus[MAX_GPU];           /* 驱动给的物理显卡句柄 (Menu Ctrl 同款) */
+static int g_ngpu;
 
 static int i2c_write(unsigned int target, unsigned char addr,
                      const unsigned char *data, int n);
@@ -90,6 +94,12 @@ static int nv_init(void)
     Read  = (FN2)qi(ID_I2CRead);
     if (!Init || !Enum || !Write || !Read) { printf("ERR nvapi interfaces incomplete\n"); return -102; }
     Init();
+    {
+        FN2 EnumPhys = (FN2)qi(ID_EnumPhysGPUs);
+        unsigned int cnt = 0;
+        if (EnumPhys && EnumPhys(g_gpus, &cnt) == 0)
+            g_ngpu = (cnt > MAX_GPU) ? MAX_GPU : (int)cnt;
+    }
     for (int i = 0; i < MAX_MASK; i++) {
         void *h = NULL;
         if (Enum((unsigned)i, &h) != 0) break;   /* -7 = END_ENUMERATION */
@@ -153,8 +163,16 @@ static int i2c_read(unsigned int target, unsigned char addr,
 static int handle_candidates(void **out, int max)
 {
     int n = 0;
-    for (int i = 0; i < g_nmask && n < max; i++)
-        out[n++] = (void *)(UINT_PTR)g_masks[i];
+    /* 驱动给的物理显卡句柄最优先: nvapi.h 里 I2CWrite/Read 第一个参数就是它,
+       Menu Ctrl.exe 也是这么调的。0x100 当年只是那台 Win7 机上的碰巧值。 */
+    for (int i = 0; i < g_ngpu && n < max; i++)
+        if (g_gpus[i]) out[n++] = g_gpus[i];
+    for (int i = 0; i < g_nmask && n < max; i++) {
+        void *h = (void *)(UINT_PTR)g_masks[i];
+        int dup = 0;
+        for (int j = 0; j < n; j++) if (out[j] == h) dup = 1;
+        if (!dup) out[n++] = h;
+    }
     for (int k = 0; k < 32 && n < max; k++) {
         void *h = (void *)(UINT_PTR)(1u << k);
         int dup = 0;
@@ -180,7 +198,7 @@ static int handle_probe_st(void *h, unsigned int target)
 /* 选定 g_handle。NVDDC32_HANDLE 环境变量可强制指定(hex), 用于压过探测结果。 */
 static void pick_handle(void)
 {
-    void *cand[MAX_MASK * 2 + 32];
+    void *cand[MAX_GPU + MAX_MASK * 2 + 32];
     int nc, i;
     const char *env = getenv("NVDDC32_HANDLE");
 
@@ -338,7 +356,7 @@ static int dispatch(int argc, char **argv)
                                           : g_masks[0];
         /* 长帧 GET VCP 亮度, 与控制台 _probe() 发的完全一致, 无副作用 */
         unsigned char getvcp[5] = { 0x51, 0x82, 0x01, 0x10, 0x9C };
-        void *cand[MAX_MASK * 2 + 32];
+        void *cand[MAX_GPU + MAX_MASK * 2 + 32];
         int nc = handle_candidates(cand, (int)(sizeof(cand) / sizeof(cand[0])));
         printf("hscan target=0x%X candidates=%d current=0x%X probed=%d\n",
                target, nc, (unsigned)(UINT_PTR)g_handle, g_handle_probed);
@@ -372,6 +390,9 @@ static int dispatch(int argc, char **argv)
     if (_stricmp(cmd, "list") == 0) {
         printf("handle=0x%X probed=%d displays=%d\n",
                (unsigned)(UINT_PTR)g_handle, g_handle_probed, g_nmask);
+        printf("gpus=%d", g_ngpu);
+        for (int i = 0; i < g_ngpu; i++) printf(" 0x%08X", (unsigned)(UINT_PTR)g_gpus[i]);
+        printf("\n");
         for (int i = 0; i < g_nmask; i++) {
             unsigned char e[128];
             ZeroMemory(e, sizeof(e));

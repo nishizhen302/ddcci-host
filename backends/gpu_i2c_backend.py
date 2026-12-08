@@ -42,8 +42,18 @@ _DEBUG = bool(os.environ.get("DDCCI_GPU_DEBUG"))
 
 
 def _dbg(fmt, *a):
+    # 打包的 GUI 没有控制台, stderr 看不到; 同时写进 debug.log (runlog 没 setup 时是空操作)
+    try:
+        msg = "[gpu] " + (fmt % a)
+    except Exception:
+        msg = "[gpu] " + str(fmt)
+    try:
+        import runlog
+        runlog.log(msg)
+    except Exception:
+        pass
     if _DEBUG:
-        sys.stderr.write("[gpu] " + (fmt % a) + "\n")
+        sys.stderr.write(msg + "\n")
 
 
 # ============ NVIDIA: nvapi64.dll ============
@@ -173,6 +183,8 @@ def _enum_nv_channels(slave=_SLAVE):
     _dbg("nvapi Initialize st=%d", st)
     if st != 0:
         return []
+    gpus = _enum_physical_gpus(qi)
+    _dbg("nvapi 物理显卡句柄: %s", ", ".join("0x%X" % (g.value or 0) for g in gpus) or "(无)")
     masks = []
     raw_handles = []
     i = 0
@@ -192,7 +204,7 @@ def _enum_nv_channels(slave=_SLAVE):
     if not masks:
         _dbg("nvapi 一块 display 都没枚举到")
         return []
-    handle = _pick_nv_handle(funcs, masks, raw_handles, slave)
+    handle = _pick_nv_handle(funcs, masks, raw_handles, slave, gpus)
     chans = [_NvChannel(funcs, handle, m, i, slave=slave) for i, m in enumerate(masks)]
     for c in chans:                       # 取显示器名, UI 列表要拿它当身份
         name = c.read_edid_name()
@@ -203,9 +215,37 @@ def _enum_nv_channels(slave=_SLAVE):
     return chans
 
 
-def _nv_handle_candidates(masks, raw_handles):
-    """handle 候选表, 优先级同 32 位 helper (tools/nvddc32.c 的 handle_candidates)。"""
-    out = []
+_NV_MAX_PHYSICAL_GPUS = 64
+
+
+def _enum_physical_gpus(qi):
+    """NvAPI_EnumPhysicalGPUs 拿到的物理显卡句柄 (拿不到返回空表, 不影响其它路)。
+
+    nvapi.h 里 I2CWrite/Read 的第一个参数就是 NvPhysicalGpuHandle; Menu Ctrl.exe
+    (WinI2C-DDC) 也是先调这个再发 I2C。2026-07 那台 Win7 机上它碰巧等于 0x100,
+    我们靠猜单 bit 值才通; Win11 新驱动上它不一定是这种数, 只能向驱动要。
+    """
+    try:
+        p = qi(0xE5AC921F)
+        if not p:
+            _dbg("nvapi 接口 EnumPhysicalGPUs 拿不到")
+            return []
+        arr = (ctypes.c_void_p * _NV_MAX_PHYSICAL_GPUS)()
+        cnt = ctypes.c_uint32(0)
+        fn = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32))(p)
+        st = fn(ctypes.cast(arr, ctypes.c_void_p), ctypes.byref(cnt))
+        if st != 0:
+            _dbg("nvapi EnumPhysicalGPUs st=%d", st)
+            return []
+        return [ctypes.c_void_p(arr[i]) for i in range(min(cnt.value, _NV_MAX_PHYSICAL_GPUS)) if arr[i]]
+    except Exception as e:
+        _dbg("nvapi EnumPhysicalGPUs 异常: %r", e)
+        return []
+
+
+def _nv_handle_candidates(masks, raw_handles, gpus=()):
+    """handle 候选表: 驱动给的物理显卡句柄最优先, 其后同 32 位 helper 的猜测表。"""
+    out = [g.value for g in gpus if g.value]
     for m in masks:
         if m not in out:
             out.append(m)
@@ -216,7 +256,7 @@ def _nv_handle_candidates(masks, raw_handles):
     return [ctypes.c_void_p(v) for v in out] + [h for h in raw_handles if h.value]
 
 
-def _pick_nv_handle(funcs, masks, raw_handles, slave):
+def _pick_nv_handle(funcs, masks, raw_handles, slave, gpus=()):
     """探出 I2CWrite/Read 该传的 handle。
 
     这个参数不是 Enum 出来的 0xDE0000xx 句柄 (那样恒 -8)。2026-07-24 抓包那台机上
@@ -233,7 +273,7 @@ def _pick_nv_handle(funcs, masks, raw_handles, slave):
             _dbg("DDCCI_NV_HANDLE=%r 不是数字, 忽略", override)
     probe = _NvChannel(funcs, None, masks[0], 0, slave=slave)
     buf = (ctypes.c_uint8 * 1)(0x00)
-    for cand in _nv_handle_candidates(masks, raw_handles):
+    for cand in _nv_handle_candidates(masks, raw_handles, gpus):
         info = probe._info(0xA0, buf, 1)
         st = funcs["I2CWrite"](cand, ctypes.byref(info))
         if st != _NVAPI_INVALID_HANDLE:

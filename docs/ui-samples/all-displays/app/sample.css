@@ -1,0 +1,44 @@
+/* 样品专用: 「扫到所有显示器」四种视图。.app[data-view] = full(南微/216) / std(普通显示器) / panel(笔记本内屏) / none(没应答) */
+
+.caps-only, #why, #panel-note { display: none; }
+
+/* 普通显示器: 按能力表出控件 */
+.app[data-view="std"] .caps-only { display: grid; }
+.app[data-view="std"] .slider.caps-only { display: block; }
+
+/* 笔记本内屏: 只剩亮度 */
+.app[data-view="panel"] #s-contrast { display: none; }
+.app[data-view="panel"] #s-brightness { margin-bottom: 0; }
+.app[data-view="panel"] #panel-note { display: block; }
+.panel-note { margin: 10px 4px 0; font-size: 11.5px; line-height: 1.5; color: var(--label-3); text-align: center; }
+/* 内屏的设备图画成笔记本: 去掉支架, 底座换成键盘面 */
+.app[data-view="panel"] .d-arm { display: none; }
+.app[data-view="panel"] .d-base { width: 116%; height: 7px; margin-top: 1px; border-radius: 1px 1px 6px 6px; }
+.app[data-view="panel"] .d-base::before { content: ""; position: absolute; left: 42%; right: 42%; top: 0; height: 2px; border-radius: 0 0 3px 3px; background: rgba(0, 0, 0, .25); }
+
+/* 没应答: 右栏只放原因卡 */
+.app[data-view="none"] .right > :not(#why) { display: none !important; }
+.app[data-view="none"] #why { display: block; }
+.app[data-view="none"] .pic { filter: grayscale(1) brightness(.55) !important; }
+.why { padding: 14px 16px 12px; }
+.why-hd { display: flex; align-items: center; }
+.why-hd b { display: block; font-size: 14px; font-weight: 600; }
+.why-hd small { display: block; margin-top: 2px; font-size: 11.5px; color: var(--label-2); }
+.t-ico.gray { background: linear-gradient(180deg, #a1a1a6, #8e8e93); color: #fff; }
+.why ol { margin: 10px 0 0; padding: 0; list-style: none; counter-reset: w; }
+.why li { position: relative; counter-increment: w; padding: 7px 0 7px 40px; border-top: .5px solid var(--sep); }
+.why li::before { content: counter(w); position: absolute; left: 9px; top: 9px; width: 18px; height: 18px; border-radius: 50%; font-size: 10.5px; font-weight: 600; line-height: 18px; text-align: center; color: var(--label-2); box-shadow: inset 0 0 0 1px var(--sep); }
+.why li b { display: block; font-size: 12.5px; font-weight: 500; }
+.why li span { display: block; margin-top: 1px; font-size: 11.5px; color: var(--label-2); }
+.why-ft { display: flex; align-items: center; margin-top: 8px; padding-top: 10px; border-top: .5px solid var(--sep); }
+.why-mut { flex: 1; font-size: 11px; color: var(--label-3); }
+
+/* 菜单: 分组 + 每台一句"能控什么" */
+.m-it .mcap { font-size: 11px; font-weight: 400; font-style: normal; white-space: nowrap; color: var(--green); }
+
+.m-it.dead b, .m-it.dead small { color: var(--label-3); }
+.m-it.dead .mcap { color: var(--orange); }
+.m-it:hover .mcap, .m-it:hover .mcap::before { color: #fff; }
+.m-it.dead:hover b, .m-it.dead:hover small { color: rgba(255, 255, 255, .85); }
+.m-it > span { flex: 1; min-width: 0; }
+.m-it b { white-space: nowrap; }

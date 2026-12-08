@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>样品 · 扫到所有显示器</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; padding: 24px 28px 40px; background: #111114; color: #f2f2f5; font: 14px/1.6 "Segoe UI", "Microsoft YaHei UI", sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .lead { color: #a1a1aa; margin: 0 0 20px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, 690px); gap: 26px 28px; }
+  figure { margin: 0; }
+  figcaption { margin: 0 0 8px; }
+  figcaption b { font-size: 15px; }
+  figcaption span { display: block; color: #a1a1aa; font-size: 13px; }
+  iframe { width: 690px; height: 420px; border: 0; border-radius: 10px; box-shadow: 0 0 0 1px #2a2a30, 0 12px 30px rgba(0,0,0,.5); background: #000; }
+  .q { margin-top: 30px; max-width: 1408px; padding: 16px 20px; border-radius: 10px; background: #1b1b20; box-shadow: inset 0 0 0 1px #2a2a30; }
+  .q h2 { font-size: 15px; margin: 0 0 6px; }
+  .q ol { margin: 0; padding-left: 22px; }
+  .q li { margin: 4px 0; }
+  .q em { font-style: normal; color: #8ab4ff; }
+</style>
+</head>
+<body>
+<h1>样品：扫到所有连着的显示器，能控什么给什么</h1>
+<p class="lead">四个窗口都是真界面（演示数据），可以直接点、拖滑块、打开显示器列表。远程软件的虚拟显示器不列出来。</p>
+
+<div class="grid">
+  <figure>
+    <figcaption><b>① 显示器列表</b><span>能控的在上，控不了的灰着放下面；每台后面标一句能控什么</span></figcaption>
+    <iframe src="app/index.html?s=menu"></iframe>
+  </figure>
+  <figure>
+    <figcaption><b>② 普通外接显示器（戴尔）</b><span>按它自己报的能力表出控件：输入源、色温预设、音量…；多出来的收进「更多设置」</span></figcaption>
+    <iframe src="app/index.html?s=std"></iframe>
+  </figure>
+  <figure>
+    <figcaption><b>③ 笔记本内屏</b><span>设备图换成笔记本；只有亮度滑块，下面一行说明为什么只有亮度</span></figcaption>
+    <iframe src="app/index.html?s=panel"></iframe>
+  </figure>
+  <figure>
+    <figcaption><b>④ 插着但没应答</b><span>显示型号和接口，右边换成原因清单（按可能性排）+ 重新查找</span></figcaption>
+    <iframe src="app/index.html?s=none"></iframe>
+  </figure>
+</div>
+
+<div class="q">
+  <h2>请你看完回我这几点</h2>
+  <ol>
+    <li>列表分「可以控制 / 连着但控制不了」两组，每台后面带一句能控什么，<em>这样清楚吗？</em></li>
+    <li>戴尔那页：常用的直接摆出来，其余收进「更多设置」，<em>还是全部平铺（多的话右栏要滚动）？</em></li>
+    <li>内屏那页的设备图画成笔记本，<em>要不要？</em></li>
+    <li>没应答那页列了 4 条可能原因，<em>措辞和顺序合不合你们现场的情况？</em></li>
+  </ol>
+</div>
+</body>
+</html>

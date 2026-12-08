@@ -186,3 +186,23 @@ def test_pick_channels_falls_back_when_no_display_channel_answers():
 def test_backend_registered():
     import ddcci_core
     assert "gpu" in ddcci_core.available_backends()
+
+
+def test_nv_handle_uses_driver_physical_gpu_handle(monkeypatch):
+    """回归 2026-11-22 (GTX1660S + Win11 通讯不上, Menu Ctrl.exe 能通):
+    I2CWrite 的第一个参数是 EnumPhysicalGPUs 给的物理显卡句柄 (Menu Ctrl 同款)。
+    新驱动上它不是单 bit 小整数, 靠猜永远猜不中, 必须先试驱动给的那个。"""
+    monkeypatch.delenv("DDCCI_NV_HANDLE", raising=False)
+    import ctypes
+    gpu = 0x0000D600                  # 非单 bit, 旧猜测表里没有
+    funcs, calls = _fake_funcs(gpu)
+    h = G._pick_nv_handle(funcs, [0x400], [], 0x5E, [ctypes.c_void_p(gpu)])
+    assert h.value == gpu
+    assert calls == [gpu]             # 第一个就命中, 不再乱扫
+
+
+def test_nv_handle_candidates_put_physical_gpu_first():
+    import ctypes
+    cands = [c.value or 0 for c in G._nv_handle_candidates([0x100], [], [ctypes.c_void_p(0x100)])]
+    assert cands[0] == 0x100
+    assert len(cands) == len(set(cands))

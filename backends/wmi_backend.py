@@ -78,10 +78,21 @@ def parse_panels(text):
     return out
 
 
+def _log(msg):
+    try:
+        import runlog
+        runlog.log(msg)
+    except Exception:
+        pass
+
+
 def _make_wmi():
     try:
-        return _ClrWmi()
-    except Exception:
+        w = _ClrWmi()
+        _log("  内屏背光: 用 .NET System.Management")
+        return w
+    except Exception as e:
+        _log("  内屏背光: .NET 不可用 (%r), 改用 PowerShell" % e)
         return _PsWmi()
 
 

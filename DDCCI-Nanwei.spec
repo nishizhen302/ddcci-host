@@ -41,7 +41,7 @@ a = Analysis(
     ['app_nanwei.py'],
     pathex=[],
     binaries=[],
-    datas=[('ui/nanwei', 'ui/nanwei'), ('tools/nvddc32.exe', '.')],
+    datas=[('ui/nanwei', 'ui/nanwei'), ('tools/nvddc32.exe', '.'), ('tools/nvdiag.bat', '.')],
     hiddenimports=['_build_info'],
     hookspath=[],
     hooksconfig={},
